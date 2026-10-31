@@ -151,3 +151,21 @@ li {
   border: 1px solid #ccc;
   padding: 5px;
 }
+
+/* コンテンツ種別バッジ(page 以外) */
+.type-badge {
+  display: inline-block;
+  margin: 0 4px 0 2px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 14px;
+  color: #fff;
+  background-color: #888;
+  border-radius: 3px;
+  vertical-align: middle;
+}
+li.type-folder > .type-badge { background-color: #e0a800; }
+li.type-whiteboard > .type-badge { background-color: #6554c0; }
+li.type-database > .type-badge { background-color: #00875a; }
+li.type-embed > .type-badge { background-color: #0065ff; }
+li.type-blogpost > .type-badge { background-color: #de350b; }

@@ -2,7 +2,7 @@
 import { updateI18nText } from './src/i18nHelper.js';
 import { fetchTabInfo } from './src/tabInfo.js';
 import { loadAuthInfo, saveAuthInfo, updateAuthButtonStyle } from './src/authManager.js';
-import { fetchPageTree, MAX_PAGES } from './src/contentTree.js';
+import { fetchPageTree, MAX_PAGES, detectContentFromUrl } from './src/contentTree.js';
 import { renderPageTree } from './src/renderTree.js';
 import { showProgress, hideProgress, progressIncrement } from './src/progressManager.js';
 import { getTotalPageCount, getChildPageCountForCurrentPage } from './src/api.js';
@@ -16,6 +16,10 @@ document.addEventListener('DOMContentLoaded', () => {
   updateI18nText();
   document.title = chrome.i18n.getMessage("appName");
   document.querySelector('h2').textContent = chrome.i18n.getMessage("appName");
+
+  // バージョン番号を表示
+  const manifest = chrome.runtime.getManifest();
+  document.getElementById('versionDisplay').textContent = `Version: ${manifest.version}`;
 
   fetchTabInfo(info => {
     if (info.domain) {
@@ -55,14 +59,24 @@ document.addEventListener('DOMContentLoaded', () => {
     return checkbox ? checkbox.checked : false;
   }
 
-  // 「今見ているページ配下」用：起点ページID取得
-  function getStartPageId() {
+  // 「今見ているページ配下」用：起点コンテンツ(ID と種別)の取得
+  function getStartContent() {
     const select = document.getElementById('contentSourceSelect');
     if (select.value === "page") {
-      const match = window.currentPageUrl.match(/\/pages\/(\d+)/);
-      return match ? match[1] : null;
+      return detectContentFromUrl(window.currentPageUrl);
     }
     return null;
+  }
+
+  // 選択されたチェックボックスから、ダウンロード用の ID 一覧と種別マップを作る
+  function collectSelection(checkboxes) {
+    const pageIds = [];
+    const pageTypes = {};
+    checkboxes.forEach(chk => {
+      pageIds.push(chk.dataset.pageId);
+      pageTypes[chk.dataset.pageId] = chk.dataset.type || 'page';
+    });
+    return { pageIds, pageTypes };
   }
 
   // ページツリー表示用のマスター（全選択/解除）チェックボックス追加
@@ -120,8 +134,16 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     const contentSource = document.getElementById('contentSourceSelect').value;
     let startPageId = null;
+    let startType = null;
     if (contentSource === "page") {
-      startPageId = getStartPageId();
+      const start = getStartContent();
+      if (!start) {
+        alert(chrome.i18n.getMessage("pageIdNotExtracted", [window.currentPageUrl || ""]));
+        hideProgress();
+        return;
+      }
+      startPageId = start.id;
+      startType = start.type;
     } else if (contentSource === "level") {
       hideProgress();
       return; // 階層指定は loadSiblingPages() 経由
@@ -137,7 +159,7 @@ document.addEventListener('DOMContentLoaded', () => {
       totalPageCount = "unknown";
     }
     try {
-      const treeResult = await fetchPageTree(domain, spaceKey, email, apiToken, startPageId, (inc)=> progressIncrement(inc, totalPageCount), isLowSpeedMode());
+      const treeResult = await fetchPageTree(domain, spaceKey, email, apiToken, startPageId, (inc)=> progressIncrement(inc, totalPageCount), isLowSpeedMode(), startType);
       window.spaceName = treeResult.spaceName;
       // ここで、ルートのタイトルを保存（今見ているページのタイトル）
       if (treeResult.tree && treeResult.tree.length > 0) {
@@ -177,7 +199,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // 選択した sibling チェックボックスから、id と title を取得
     const selected = Array.from(siblingListContainer.querySelectorAll('.sibling-checkbox'))
       .filter(chk => chk.checked)
-      .map(chk => ({ id: chk.dataset.pageId, title: chk.dataset.title }));
+      .map(chk => ({ id: chk.dataset.pageId, title: chk.dataset.title, type: chk.dataset.type || 'page' }));
     if (selected.length === 0) {
       alert(chrome.i18n.getMessage("selectAtLeastOneSibling"));
       return;
@@ -203,7 +225,7 @@ document.addEventListener('DOMContentLoaded', () => {
       try {
         const treeResult = await fetchPageTree(window.detectedDomain, window.detectedSpaceKey,
           document.getElementById('email').value, document.getElementById('apiToken').value,
-          item.id, (inc)=> progressIncrement(inc, totalPageCount), isLowSpeedMode());
+          item.id, (inc)=> progressIncrement(inc, totalPageCount), isLowSpeedMode(), item.type);
         combinedTree.push(...treeResult.tree);
       } catch (error) {
         console.error("Error fetching tree for sibling page", item.id, error);
@@ -240,11 +262,13 @@ document.addEventListener('DOMContentLoaded', () => {
       fileName = "download.md";
     }
     console.log('Generated filename:', fileName);
+    const { pageIds, pageTypes } = collectSelection(selected);
     const messageData = {
       domain: window.detectedDomain,
       email: document.getElementById('email').value,
       apiToken: document.getElementById('apiToken').value,
-      pageIds: selected.map(chk => chk.dataset.pageId),
+      pageIds,
+      pageTypes,
       spaceName: window.spaceName,
       fileName: fileName
     };
@@ -259,16 +283,96 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // 保存ボタン（単体）
   document.getElementById('saveCurrentPageBtn').addEventListener('click', () => {
-    const match = window.currentPageUrl.match(/\/pages\/(\d+)/);
-    if (!match) {
-      alert(chrome.i18n.getMessage("pageIdNotExtracted", [window.currentPageUrl]));
+    // URL からコンテンツ ID と種別(page / folder / whiteboard / database / embed / blogpost)を判定
+    const current = detectContentFromUrl(window.currentPageUrl);
+    if (!current) {
+      alert(chrome.i18n.getMessage("pageIdNotExtracted", [window.currentPageUrl || ""]));
       return;
     }
     chrome.runtime.sendMessage({
       domain: window.detectedDomain,
       email: document.getElementById('email').value,
       apiToken: document.getElementById('apiToken').value,
-      pageIds: [match[1]]
-    }, res => console.log(res.message));
+      pageIds: [current.id],
+      pageTypes: { [current.id]: current.type }
+    }, res => console.log(res && res.message));
+  });
+
+  // Database API Test Button Event Handler
+  document.getElementById('testDatabaseApiBtn').addEventListener('click', async () => {
+    const resultsDiv = document.getElementById('apiTestResults');
+    resultsDiv.innerHTML = '<div style="color: blue;">🔍 Testing Database APIs...</div>';
+    
+    try {
+      // Get current page ID
+      let pageId = null;
+      if (window.currentPageUrl) {
+        // Try pages pattern first
+        let matches = window.currentPageUrl.match(/pages\/(\d+)/);
+        if (matches) {
+          pageId = matches[1];
+        } else {
+          // Try database pattern
+          matches = window.currentPageUrl.match(/database\/(\d+)/);
+          if (matches) pageId = matches[1];
+        }
+      }
+      
+      if (!pageId) {
+        resultsDiv.innerHTML = '<div style="color: red;">❌ Could not extract page ID from current URL</div>';
+        return;
+      }
+      
+      // Get auth info
+      loadAuthInfo((authInfo) => {
+        if (!authInfo.email || !authInfo.apiToken) {
+          resultsDiv.innerHTML = '<div style="color: red;">❌ Please set authentication information first</div>';
+          return;
+        }
+        
+        // Send message to background script to run API tests
+        chrome.runtime.sendMessage({
+          action: 'testDatabaseAPI',
+          domain: window.detectedDomain,
+          email: authInfo.email,
+          apiToken: authInfo.apiToken,
+          pageId: pageId
+        }, (response) => {
+          if (response.success) {
+            let html = '<div style="color: green;">✅ API Test Complete</div>';
+            html += `<div style="margin: 5px 0;"><strong>Page ID:</strong> ${pageId}</div>`;
+            
+            response.results.forEach(result => {
+              const color = result.success ? 'green' : 'red';
+              const icon = result.success ? '✅' : '❌';
+              html += `<div style="margin: 5px 0; color: ${color};">`;
+              html += `${icon} <strong>${result.name}</strong><br>`;
+              html += `Status: ${result.status}<br>`;
+              
+              if (result.success && result.dataSize) {
+                html += `Data Size: ${result.dataSize} chars<br>`;
+              }
+              if (result.databaseItems !== undefined) {
+                html += `Database Items: ${result.databaseItems}<br>`;
+              }
+              if (result.hasData) {
+                html += `<span style="color: orange;">📊 Contains Database Data!</span><br>`;
+              }
+              if (result.error) {
+                html += `Error: ${result.error.substring(0, 100)}...<br>`;
+              }
+              html += '</div>';
+            });
+            
+            resultsDiv.innerHTML = html;
+          } else {
+            resultsDiv.innerHTML = `<div style="color: red;">❌ Test failed: ${response.error}</div>`;
+          }
+        });
+      });
+      
+    } catch (error) {
+      resultsDiv.innerHTML = `<div style="color: red;">❌ Error: ${error.message}</div>`;
+    }
   });
 });

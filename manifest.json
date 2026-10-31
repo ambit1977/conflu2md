@@ -2,15 +2,17 @@
     "manifest_version": 3,
     "name": "__MSG_appName__",
     "description": "__MSG_appDescription__",
-    "version": "1.201",
+    "version": "1.249",
     "default_locale": "en",
     "permissions": [
       "downloads",
       "storage",
-      "activeTab"
+      "activeTab",
+      "scripting"
     ],
     "host_permissions": [
-      "https://*.atlassian.net/*"
+      "https://*.atlassian.net/*",
+      "https://nct-databases.prod-east.frontend.public.atl-paas.net/*"
     ],
     "action": {
       "default_popup": "popup.html",
