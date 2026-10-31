@@ -9,8 +9,6 @@ import { getTotalPageCount, getChildPageCountForCurrentPage } from './src/api.js
 import { loadSiblingPages, hideSiblingList, addSiblingMasterCheckbox } from './src/siblingLoader.js';
 
 let totalPageCount = 0; // 総件数を保持
-// 現在のページ（「今見ているページ配下」）のタイトルを保持するグローバル変数
-window.downloadRootTitle = "";
 
 document.addEventListener('DOMContentLoaded', () => {
   updateI18nText();
@@ -66,6 +64,12 @@ document.addEventListener('DOMContentLoaded', () => {
       return detectContentFromUrl(window.currentPageUrl);
     }
     return null;
+  }
+
+  // ファイル名に使えない文字を置き換える(chrome.downloads は / \ : * ? " < > | を拒否する)
+  function sanitizeFileName(name) {
+    const cleaned = String(name).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/\s+/g, ' ').trim();
+    return cleaned || "download";
   }
 
   // 選択されたチェックボックスから、ダウンロード用の ID 一覧と種別マップを作る
@@ -161,10 +165,6 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const treeResult = await fetchPageTree(domain, spaceKey, email, apiToken, startPageId, (inc)=> progressIncrement(inc, totalPageCount), isLowSpeedMode(), startType);
       window.spaceName = treeResult.spaceName;
-      // ここで、ルートのタイトルを保存（今見ているページのタイトル）
-      if (treeResult.tree && treeResult.tree.length > 0) {
-        window.downloadRootTitle = treeResult.tree[0].title;
-      }
       const container = document.getElementById('pageTreeContainer');
       container.innerHTML = "";
       container.appendChild(renderPageTree(treeResult.tree, container));
@@ -204,10 +204,6 @@ document.addEventListener('DOMContentLoaded', () => {
       alert(chrome.i18n.getMessage("selectAtLeastOneSibling"));
       return;
     }
-    // ファイル名作成：チェックされた各項目の title をアンダースコアで連結
-    const nameChain = selected.map(item => item.title);
-    const fileName = `${window.detectedSpaceKey}_${nameChain.join('_')}.md`;
-    window.downloadFileName = fileName;
     // 各選択されたページの子孫総数の合計を取得
     let totalCount = 0;
     for (const item of selected) {
@@ -250,17 +246,10 @@ document.addEventListener('DOMContentLoaded', () => {
       alert(chrome.i18n.getMessage("noPageSelected"));
       return;
     }
-    let fileName = "";
-    const contentSource = document.getElementById('contentSourceSelect').value;
-    console.log('Content source:', contentSource);
-    if (contentSource === "page") {
-      // 今見ているページ配下のモード：ファイル名は「スペースキー_今見ているページのタイトル」
-      fileName = `${window.detectedSpaceKey}_${window.downloadRootTitle || "page"}.md`;
-    } else if (contentSource === "level") {
-      fileName = window.downloadFileName || "download.md";
-    } else {
-      fileName = "download.md";
-    }
+    // ファイル名：チェックされたもののうちツリー上で最初(最上位・先頭)のページのタイトル。
+    // querySelectorAll は文書順で返すので、selected[0] がツリーの一番上のチェック済みノードになる
+    const firstTitle = selected[0].dataset.title || "download";
+    const fileName = `${sanitizeFileName(firstTitle)}.md`;
     console.log('Generated filename:', fileName);
     const { pageIds, pageTypes } = collectSelection(selected);
     const messageData = {

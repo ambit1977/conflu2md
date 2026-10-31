@@ -781,8 +781,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       const [markdownUrl, htmlUrl, rawDataUrl] = downloadUrls;
       console.log("Download URLs generated");
       
+      // ファイル名の優先順位:
+      //   1. popup が指定した fileName(チェックされた最上位ページのタイトル)
+      //   2. 単体保存なら先頭 Markdown の見出し
+      //   3. スペース名
       let baseFileName = "";
-      if (pageIds.length === 1) {
+      if (request.fileName) {
+        baseFileName = String(request.fileName).replace(/\.md$/i, '');
+      } else if (pageIds.length === 1) {
         const firstMarkdown = globalPagesMarkdown[0] || "";
         let title = "page";
         const match = firstMarkdown.match(/^#\s*(.+)$/m);
@@ -793,6 +799,8 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       } else {
         baseFileName = request.spaceName || "combined_pages";
       }
+      // chrome.downloads が拒否する文字を置き換える
+      baseFileName = baseFileName.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').trim() || "download";
       
       const markdownFileName = `${baseFileName}.md`;
       const htmlFileName = `${baseFileName}_debug.html`;
