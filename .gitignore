@@ -95,3 +95,13 @@ temp/
 *.pem
 release.zip
 node_modules
+
+# Local investigation data and scratch files (not part of the extension)
+*.har
+confluence_db.txt
+debug_rawdata.json
+api_explorer.html
+/api_test.js
+test_database_api.js
+src/contentTree_new.js
+*.backup
